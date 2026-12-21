@@ -1,0 +1,82 @@
+name: Browser extension release
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oss-extension-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: browser-extension
+
+env:
+  RELEASE_BASE_URL: https://github.com/${{ github.repository }}/releases/download
+
+jobs:
+  publish:
+    name: Build, package and publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-browser-extension
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test, compile and build all variants
+        run: pnpm verify:production
+
+      - name: Read version
+        id: version
+        run: |
+          echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
+          echo "build_time=$(date +'%Y-%m-%d %H:%M:%S')" >> "$GITHUB_OUTPUT"
+
+      - name: Package release artifacts
+        run: |
+          tag="extension-v${{ steps.version.outputs.version }}"
+          node scripts/package-release.mjs \
+            --dist=dist \
+            --public-base-url="${{ env.RELEASE_BASE_URL }}/${tag}"
+
+      - name: Upload release entry for verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-entry
+          path: browser-extension/dist/release-entry.json
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: extension-v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Yakit Browser Agent v${{ steps.version.outputs.version }}
+          make_latest: false
+          body: |
+            Branch: ${{ github.ref_name }}
+            Commit: ${{ github.sha }}
+            Build Time: ${{ steps.version.outputs.build_time }}
+          files: |
+            browser-extension/dist/${{ steps.version.outputs.version }}/*
+
+      - name: Write job summary
+        run: |
+          {
+            echo "## Yakit Browser Agent v${{ steps.version.outputs.version }}"
+            echo
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo
+            echo "| Variant | Size | SHA-256 |"
+            echo "| --- | --- | --- |"
+            jq -r '.artifacts[] | "| \(.variant) | \(.size) | `\(.sha256)` |"' dist/release-entry.json
+          } >> "$GITHUB_STEP_SUMMARY"
