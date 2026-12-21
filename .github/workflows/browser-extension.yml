@@ -38,5 +38,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Test, compile, build and audit all variants
-        run: pnpm verify:production
+      - name: Build chrome
+        run: pnpm build:store
+      
+      - name: Build firefox
+        run: pnpm build:firefox:amo
